@@ -48,8 +48,8 @@ Supabase supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROL
 
 ```sh
 supabase secrets set STRIPE_SECRET_KEY=... STRIPE_WEBHOOK_SECRET=... STRIPE_PRICE_SMALL=price_... STRIPE_PRICE_MEDIUM=price_... STRIPE_PRICE_LARGE=price_... SITE_URL=https://juskpelu.github.io/play-crawlmates
-supabase functions deploy create-checkout-session
-supabase functions deploy stripe-webhook
+supabase functions deploy create-checkout-session --no-verify-jwt
+supabase functions deploy stripe-webhook --no-verify-jwt
 ```
 
 Function source paths:
