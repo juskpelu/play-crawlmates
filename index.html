@@ -2785,7 +2785,7 @@ const mkSaveSets=()=>{LS.set('ed_reported',JSON.stringify([...MK.reported].slice
 function openMarket(from,tab){MK.from=from||state;MK.det=null;modalClose();state='market';mkTab(tab!=null?tab:mkCfg()?0:2,true);sfx('learn');}
 function mkTab(t,force){if(t===MK.tab&&!force)return;MK.tab=t;MK.sel=0;MK.scroll=0;MK.items=[];MK.more=false;MK.status='';mkLoad(true);}
 function mkRefreshMine(){if(MK.tab===2)mkLoad(true);}
-function mkLoad(reset){if(MK.tab===2){MK.items=[{add:1},...WARD.list.map(s=>({local:s}))];MK.status=WARD.list.length?'':'NOTHING SAVED YET';MK.more=false;MK.sel=Math.min(MK.sel,MK.items.length-1);return;}
+function mkLoad(reset){if(MK.tab===2){MK.items=[{add:1},...WARD.list.map(s=>({local:s}))];MK.status=WARD.list.length?'':'NOTHING SAVED YET';MK.more=false;MK.sel=Math.min(MK.sel,MK.items.length-1);if(mkCfg()){const ids=WARD.list.filter(s=>s.mid&&s.own).map(s=>s.mid);if(ids.length)sbFetch('/rest/v1/skins?select=id,coin_price&id=in.('+ids.join(',')+')').then(rows=>{if(Array.isArray(rows))for(const r of rows){const own=WARD.list.find(s=>s.mid===r.id);if(own)own.coinPrice=Math.max(0,r.coin_price|0);}}).catch(()=>{});}return;}
  if(!mkCfg()){MK.items=[];MK.status='OFFLINE';return;}if(MK.busy&&!reset)return;const id=++MK.req,off=reset?0:MK.items.length;MK.busy=true;if(reset)MK.status='LOADING...';
  let q='/rest/v1/skins?select=id,name,author,data,wears,created_at,coin_price&order='+(MK.tab===1?'wears.desc,created_at.desc':'created_at.desc')+'&limit='+MK_PAGE+'&offset='+off;
  if(MK.q)q+='&or='+encodeURIComponent('(name.ilike.*'+MK.q+'*,author.ilike.*'+MK.q+'*)');
