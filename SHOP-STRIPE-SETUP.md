@@ -48,7 +48,7 @@ Supabase supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROL
 
 ```sh
 supabase secrets set STRIPE_SECRET_KEY=... STRIPE_WEBHOOK_SECRET=... STRIPE_PRICE_SMALL=price_... STRIPE_PRICE_MEDIUM=price_... STRIPE_PRICE_LARGE=price_... SITE_URL=https://juskpelu.github.io/play-crawlmates
-supabase functions deploy create-checkout-session --no-verify-jwt
+supabase functions deploy create-checkout-session
 supabase functions deploy stripe-webhook --no-verify-jwt
 ```
 
@@ -70,7 +70,7 @@ Subscribe to:
 
 Copy the endpoint signing secret into `STRIPE_WEBHOOK_SECRET` and update the Supabase secret.
 
-The webhook checks Stripe's signature, retrieves the canonical Checkout Session from Stripe, verifies its paid status, configured Price ID, currency, and line item, then calls a service-role-only database function. Replayed events cannot credit the same Checkout Session twice.
+The checkout endpoint keeps Supabase JWT verification enabled and also validates the Crawlmates account token against the database. The webhook uses `--no-verify-jwt` because Stripe does not send Supabase credentials; it verifies Stripe's signature itself, retrieves the canonical Checkout Session from Stripe, checks its paid status, configured Price ID, currency, and line item, then calls a service-role-only database function. Replayed events cannot credit the same Checkout Session twice.
 
 ## 5. Test the flow
 
