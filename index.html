@@ -2760,7 +2760,7 @@ function setSkinCoinPrice(s){
  if(!signedIn()){acctSignIn(()=>setSkinCoinPrice(s));return;}
  if(!s||!s.mid||!s.tok||!s.own){toast('ONLY YOUR UPLOADED SKINS CAN BE PRICED.','#ff8a8a');return;}
  askLine('SET COIN PRICE','0 = FREE (MAX 100000)',String(s.coinPrice||0),6,v=>{
-  if(!/^\\d{1,6}$/.test(v))return'ENTER A WHOLE NUMBER FROM 0 TO 100000.';
+  if(!/^\d{1,6}$/.test(v))return'ENTER A WHOLE NUMBER FROM 0 TO 100000.';
   const price=Number(v);sbRpc('set_skin_price',{p_skin:s.mid,p_price:price,p_token:ACCT.token}).then(()=>{
    s.coinPrice=price;toast(price?'LISTED FOR '+price+' COINS':'SKIN IS FREE AGAIN','#8aff9a');if(state==='market')mkLoad(true);
   }).catch(e=>toast(String(e&&e.message||'COULD NOT SET PRICE').toUpperCase(),'#ff8a8a'));
