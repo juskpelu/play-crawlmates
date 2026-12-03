@@ -2023,6 +2023,7 @@ const TITLE_M=mkMenu(()=>[
  {t:'TUTORIAL',r:LS.get('ed_tut')?'3 FLOORS':'NEW? START HERE',col:LS.get('ed_tut')?undefined:'#8aff9a',ok:tutStart},
  {t:'ONLINE CO-OP',r:'UP TO '+MAXP,ok:openOnline},
  {t:'CUSTOMIZE HERO',r:heroName(),ok:()=>openCustom('title')},
+ {t:'COIN SHOP',r:SHOP_BALANCE.toLocaleString()+' COINS',col:'#ffe066',ok:openCoinShop},
  {t:'REBIRTH ALTAR',r:'KNOWLEDGE '+META.embers,col:'#ffb36a',ok:()=>openAltar(false)},
  {t:'JOURNAL',r:NOTES_FOUND.size+'/'+NOTES.length,ok:()=>openJournal('title')},
  {t:'ACCOUNT',r:signedIn()?ACCT.name:'SIGN IN',col:signedIn()&&ACCT.role!=='player'?'#ffd23a':undefined,ok:()=>openAccount('title')},
@@ -2728,6 +2729,53 @@ async function sbFetch(path,opt={}){const c=mkCfg();if(!c)throw new Error('OFFLI
  try{const r=await fetch(c.url+path,Object.assign({},opt,{headers:Object.assign(h,opt.headers||{}),signal:ctl.signal}));const t=await r.text();let j=null;try{j=t?JSON.parse(t):null;}catch(e){}
   if(!r.ok)throw new Error(String((j&&j.message)||('HTTP '+r.status)));return j;}finally{clearTimeout(to);}}
 const sbRpc=(fn,args)=>sbFetch('/rest/v1/rpc/'+fn,{method:'POST',body:JSON.stringify(args)});
+/* ---- persistent coin shop ---- */
+const COIN_PACKS=[{id:'small',label:'500 COINS'},{id:'medium',label:'1,200 COINS'},{id:'large',label:'2,800 COINS'}];
+let SHOP_BALANCE=Math.max(0,Number(LS.get('ed_coin_balance')||0)|0),SHOP_BUSY=false;
+function shopBalanceSave(n){SHOP_BALANCE=Math.max(0,Number(n)||0);LS.set('ed_coin_balance',String(SHOP_BALANCE));}
+function shopRefresh(showError){
+ if(!signedIn()||!mkCfg())return Promise.resolve(null);
+ return sbRpc('shop_account',{p_token:ACCT.token}).then(a=>{if(!a||!Number.isFinite(Number(a.coin_balance)))throw new Error('BAD_WALLET');shopBalanceSave(a.coin_balance);return a;})
+ .catch(e=>{if(showError)toast('COIN WALLET OFFLINE. TRY AGAIN.','#ff8a8a');return null;});
+}
+function openCoinShop(){
+ if(!signedIn()){modal('SIGN IN FIRST',['COINS ARE SAVED TO YOUR CRAWLMATES ACCOUNT. SIGN IN OR CREATE AN ACCOUNT TO USE THE SHOP.'],[
+  mItem('SIGN IN',()=>acctSignIn(()=>openCoinShop()),{col:'#9fd0ff'}),mItem('CREATE ACCOUNT',()=>acctCreate(()=>openCoinShop()),{col:'#8aff9a'}),mItem('CANCEL',null,{esc:()=>{}})],{col:'#ffd27a'});return;}
+ if(!mkCfg()){toast('CONNECT THE MARKETPLACE FIRST. SEE README.','#ff8a8a');return;}
+ shopRefresh(false).then(a=>{if(!a){toast('COULD NOT LOAD YOUR COIN WALLET.','#ff8a8a');return;}
+  modal('COIN SHOP',['YOUR BALANCE: '+Number(a.coin_balance).toLocaleString()+' COINS','COIN PACKS ARE PAID THROUGH STRIPE CHECKOUT.'],[
+   ...COIN_PACKS.map(p=>mItem(p.label,()=>buyCoinPack(p.id),{col:'#ffe066'})),mItem('CLOSE',null,{esc:()=>{}})],{col:'#ffd27a'});});
+}
+async function buyCoinPack(packId){
+ if(SHOP_BUSY)return;if(!signedIn()){toast('SIGN IN FIRST.','#ff8a8a');return;}
+ const c=mkCfg();if(!c){toast('MARKETPLACE NOT CONNECTED.','#ff8a8a');return;}
+ SHOP_BUSY=true;toast('OPENING SECURE CHECKOUT...','#9fd0ff');
+ try{
+  const r=await fetch(c.url+'/functions/v1/create-checkout-session',{method:'POST',headers:{apikey:c.key,'Content-Type':'application/json'},body:JSON.stringify({account_token:ACCT.token,pack_id:packId})});
+  const j=await r.json();if(!r.ok||!j.url||!/^https:\/\/checkout\.stripe\.com\//.test(j.url))throw new Error(j.error||'CHECKOUT UNAVAILABLE');
+  location.href=j.url;
+ }catch(e){toast(String(e&&e.message||'CHECKOUT FAILED').toUpperCase(),'#ff8a8a');}finally{SHOP_BUSY=false;}
+}
+function setSkinCoinPrice(s){
+ if(!signedIn()){acctSignIn(()=>setSkinCoinPrice(s));return;}
+ if(!s||!s.mid||!s.tok||!s.own){toast('ONLY YOUR UPLOADED SKINS CAN BE PRICED.','#ff8a8a');return;}
+ askLine('SET COIN PRICE','0 = FREE (MAX 100000)',String(s.coinPrice||0),6,v=>{
+  if(!/^\d{1,6}$/.test(v))return'ENTER A WHOLE NUMBER FROM 0 TO 100000.';
+  const price=Number(v);sbRpc('set_skin_price',{p_skin:s.mid,p_price:price,p_token:ACCT.token}).then(()=>{
+   s.coinPrice=price;toast(price?'LISTED FOR '+price+' COINS':'SKIN IS FREE AGAIN','#8aff9a');if(state==='market')mkLoad(true);
+  }).catch(e=>toast(String(e&&e.message||'COULD NOT SET PRICE').toUpperCase(),'#ff8a8a'));
+ },{ok:'SAVE PRICE',col:'#ffe066'});
+}
+function buyMarketSkin(it){
+ if(!signedIn()){acctSignIn(()=>buyMarketSkin(it));return;}
+ if(!it||!it.id)return;
+ modal('BUY '+it.name+'?',['PRICE: '+Number(it.coin_price||0).toLocaleString()+' COINS','YOUR BALANCE: '+SHOP_BALANCE.toLocaleString()+' COINS','THE CREATOR RECEIVES THE COINS.'],[
+  mItem('BUY SKIN',()=>{toast('PURCHASING...','#9fd0ff');sbRpc('purchase_skin',{p_skin:it.id,p_token:ACCT.token}).then(r=>{
+   if(!r||!r.owned)throw new Error('PURCHASE_FAILED');shopBalanceSave(r.coin_balance);wearMarket(it);shopRefresh(false);toast('SKIN PURCHASED!','#8aff9a');MK.det=null;mkLoad(true);
+  }).catch(e=>{const m=String(e&&e.message||e);toast(m.includes('NOT_ENOUGH_COINS')?'NOT ENOUGH COINS. OPEN THE COIN SHOP.':m.toUpperCase(),'#ff8a8a');});},{col:'#ffe066'}),
+  mItem('CANCEL',null,{esc:()=>{}})],{col:'#ffd27a',preview:it.code});
+}
+
 const MK_ERR={SIGN_IN:'SIGN IN AGAIN TO UPLOAD.',PAUSED:'YOUR PUBLISHING IS PAUSED WHILE ONE OF YOUR SKINS IS REVIEWED.',BANNED:'YOUR ACCOUNT CAN NO LONGER PUBLISH SKINS.',UNDER_REVIEW:'THAT SKIN IS BEING REVIEWED, SO IT CAN\'T BE REMOVED RIGHT NOW.',RATE_LIMIT:'TOO MANY UPLOADS FOR NOW. TRY AGAIN IN AN HOUR.',DUPLICATE:'THAT EXACT SKIN IS ALREADY IN THE MARKETPLACE.',BAD_NAME:'THE MARKETPLACE WON\'T TAKE THAT NAME. TRY ANOTHER.',BAD_DATA:'THAT SKIN COULDN\'T BE READ.',EMPTY:'DRAW SOMETHING ON BOTH FRAMES FIRST.',OFFLINE:'THE MARKETPLACE ISN\'T CONNECTED YET.',NOT_FOUND:'THAT SKIN IS GONE.',REPORT_LIMIT:'TOO MANY REPORTS FROM HERE. TRY AGAIN LATER.'};
 const mkErr=e=>{const m=String(e&&e.message||e);for(const k in MK_ERR)if(m.includes(k))return MK_ERR[k];return e&&e.name==='AbortError'?'THE MARKETPLACE DIDN\'T ANSWER. CHECK YOUR CONNECTION.':'COULDN\'T REACH THE MARKETPLACE. CHECK YOUR CONNECTION.';};
 const MK_TABS=['NEW','POPULAR','MY SKINS'],MK_PAGE=24;
@@ -2737,11 +2785,11 @@ const mkSaveSets=()=>{LS.set('ed_reported',JSON.stringify([...MK.reported].slice
 function openMarket(from,tab){MK.from=from||state;MK.det=null;modalClose();state='market';mkTab(tab!=null?tab:mkCfg()?0:2,true);sfx('learn');}
 function mkTab(t,force){if(t===MK.tab&&!force)return;MK.tab=t;MK.sel=0;MK.scroll=0;MK.items=[];MK.more=false;MK.status='';mkLoad(true);}
 function mkRefreshMine(){if(MK.tab===2)mkLoad(true);}
-function mkLoad(reset){if(MK.tab===2){MK.items=[{add:1},...WARD.list.map(s=>({local:s}))];MK.status=WARD.list.length?'':'NOTHING SAVED YET';MK.more=false;MK.sel=Math.min(MK.sel,MK.items.length-1);return;}
+function mkLoad(reset){if(MK.tab===2){MK.items=[{add:1},...WARD.list.map(s=>({local:s}))];MK.status=WARD.list.length?'':'NOTHING SAVED YET';MK.more=false;MK.sel=Math.min(MK.sel,MK.items.length-1);if(mkCfg()){const ids=WARD.list.filter(s=>s.mid&&s.own).map(s=>s.mid);if(ids.length)sbFetch('/rest/v1/skins?select=id,coin_price&id=in.('+ids.join(',')+')').then(rows=>{if(Array.isArray(rows))for(const r of rows){const own=WARD.list.find(s=>s.mid===r.id);if(own)own.coinPrice=Math.max(0,r.coin_price|0);}}).catch(()=>{});}return;}
  if(!mkCfg()){MK.items=[];MK.status='OFFLINE';return;}if(MK.busy&&!reset)return;const id=++MK.req,off=reset?0:MK.items.length;MK.busy=true;if(reset)MK.status='LOADING...';
- let q='/rest/v1/skins?select=id,name,author,data,wears,created_at&order='+(MK.tab===1?'wears.desc,created_at.desc':'created_at.desc')+'&limit='+MK_PAGE+'&offset='+off;
+ let q='/rest/v1/skins?select=id,name,author,data,wears,created_at,coin_price&order='+(MK.tab===1?'wears.desc,created_at.desc':'created_at.desc')+'&limit='+MK_PAGE+'&offset='+off;
  if(MK.q)q+='&or='+encodeURIComponent('(name.ilike.*'+MK.q+'*,author.ilike.*'+MK.q+'*)');
- sbFetch(q).then(rows=>{if(id!==MK.req)return;const got=(Array.isArray(rows)?rows:[]).filter(r=>r&&typeof r.id==='string'&&skinValid(r.data)&&!MK.reported.has(r.id)).map(r=>({id:r.id.slice(0,40),name:skName(r.name)||'SKIN',author:skName(r.author,12)||'SOMEONE',code:r.data,wears:Math.max(0,r.wears|0)}));
+ sbFetch(q).then(rows=>{if(id!==MK.req)return;const got=(Array.isArray(rows)?rows:[]).filter(r=>r&&typeof r.id==='string'&&skinValid(r.data)&&!MK.reported.has(r.id)).map(r=>({id:r.id.slice(0,40),name:skName(r.name)||'SKIN',author:skName(r.author,12)||'SOMEONE',code:r.data,wears:Math.max(0,r.wears|0),coin_price:Math.max(0,r.coin_price|0)}));
   MK.items=reset?got:MK.items.concat(got.filter(x=>!MK.items.some(y=>y.id===x.id)));MK.more=Array.isArray(rows)&&rows.length===MK_PAGE;MK.status=MK.items.length?'':MK.q?'NOTHING MATCHES "'+MK.q+'"':'NO SKINS YET. BE THE FIRST TO UPLOAD ONE!';})
  .catch(e=>{if(id!==MK.req)return;MK.more=false;if(reset||!MK.items.length)MK.status=mkErr(e);else toast(mkErr(e),'#ff8a8a');}).finally(()=>{if(id===MK.req)MK.busy=false;});}
 function mkSearch(){askLine('SEARCH SKINS','SKIN NAME OR CREATOR',MK.q,16,v=>{MK.q=skName(v,16).replace(/[^A-Z0-9 ]/g,'');if(MK.tab===2)MK.tab=0;mkTab(MK.tab,true);},{ok:'SEARCH',col:'#9fd0ff'});}
@@ -2766,9 +2814,10 @@ const DET_M=mkMenu(()=>{const it=MK.det;if(!it)return[];const L=[];
  if(it.local){const s=it.local,wearing=CL().cs===s.code;
   L.push({t:wearing?'TAKE IT OFF':'WEAR IT',col:'#ffe066',ok:()=>{wearCode(wearing?null:s.code);toast(wearing?'BACK TO THE CLASSIC OUTFIT':(CL().name||'YOUR HERO')+' IS NOW WEARING '+s.name,'#8aff9a');sfx('chest');}});
   L.push({t:s.own?'EDIT':'EDIT A COPY',ok:()=>{MK.det=null;openEditor(skinDecode(s.code),s.own?s.name:s.name.slice(0,11)+' COPY',s.own?s.id:null,'market');}});
+  if(s.own&&isUploaded(s)&&s.tok)L.push({t:'SET COIN PRICE',r:'CURRENT: '+(s.coinPrice||0),col:'#ffe066',ok:()=>setSkinCoinPrice(s)});
   if(s.own)L.push(isUploaded(s)&&s.tok?{t:'REMOVE FROM MARKETPLACE',col:'#ff8a8a',ok:()=>unpublishSkin(s)}:{t:'UPLOAD TO MARKETPLACE',col:'#9fd0ff',ok:()=>uploadSkin(s)});
   L.push({t:'RENAME',ok:()=>renameLocal(s)});L.push({t:'DELETE',col:'#ff8a8a',ok:()=>deleteLocal(s)});}
- else{L.push({t:'WEAR IT',col:'#ffe066',ok:()=>wearMarket(it)});L.push({t:wardByCode(it.code)?'IN MY SKINS':'SAVE TO MY SKINS',dis:()=>!!wardByCode(it.code),ok:()=>saveMarket(it)});
+ else{if(it.coin_price>0)L.push({t:'BUY FOR '+it.coin_price+' COINS',col:'#ffe066',ok:()=>buyMarketSkin(it)});else L.push({t:'WEAR IT',col:'#ffe066',ok:()=>wearMarket(it)});L.push({t:wardByCode(it.code)?'IN MY SKINS':'SAVE TO MY SKINS',dis:()=>!!wardByCode(it.code),ok:()=>saveMarket(it)});
   const mine=WARD.list.find(q=>q.mid===it.id&&q.tok);if(mine)L.push({t:'REMOVE MY UPLOAD',col:'#ff8a8a',ok:()=>unpublishSkin(mine)});else L.push({t:'REPORT',col:'#ff8a8a',ok:()=>reportSkin(it)});}
  L.push({t:'CLOSE',center:1,ok:()=>{MK.det=null;}});return L;});
 function mkOpen(i){const it=MK.items[i];if(!it)return;MK.sel=i;if(it.add){openSkinStart('market');return;}if(it.more){mkLoad(false);return;}MK.det=it;DET_M.sel=0;sfx('tick');}
@@ -3035,7 +3084,7 @@ function frame(now){const dt=Math.min(.1,(now-last)/1000);last=now;time+=dt;try{
  if(isHost()&&players.some(q=>q.remote)){NET.snapT-=dt;if(NET.snapT<=0){NET.snapT=1/15;try{netSendSnap();}catch(err){console.error(err);}}}
  requestAnimationFrame(frame);}
 resize();makeFog();players=[newPlayer()];setP(players[0]);buildFloor();
-window.__ed={OPT_M,openClearCache,ACCT,WARN,ACCT_M,TF,openAccount,acctSet,badgeForNid,lobbyRoster,get NET(){return NET},textForm,netSendFloor,setFloor:v=>{floorN=v},get SHOPK(){return SHOPK},setShopLast:v=>{SHOP_LAST=v},setupShop,buyWare,priceOf,WARES,SHOP_POOL,shopPoolLoad,nearWare,get gold(){return gold},setGold:v=>{gold=v},buildFloor,get rooms(){return rooms},get items(){return items},get RS(){return RS},edResize,edZoom,edBrush,blankSkin,skHi,SK_BY_HASH,netLook,mkTab,sanitizeLook,heroSprites,ED,MK,WARD,MODAL,MODAL_M,SKS_M,DET_M,UIB,CROWS,openEditor,openMarket,openSkinStart,skinEncode,skinDecode,skinSprites,classicSkin,wearCode,LOOK1,uploadSkin,edCode,edSave,readSheet,sheetCanvas,mkLoad,CREDITS,CR,CR_M,openCredits,openPatreon,creditName,loadCredits,enemyBody,get g(){return g},get SC(){return SC},get tiles(){return tiles},get W(){return W},get H(){return H},get VW(){return VW},get VH(){return VH},revealMap,IOS,STANDALONE,safeInsets,resize,BOSS_SKINS,rollSkin,skinFor,bossSpr,bossName,touchTop,get CVL(){return CVL},get runTime(){return runTime},get bigMap(){return bigMap},hurtPlayer,TUT,ACC_M,applyAccess,tutStart,tutCur,get TXT_Q(){return TXT_Q},gameSpeed,VOICE,VOICE_M,PVOL_M,voiceToggle,openVoiceSettings,get subView(){return subView},maxMana,setP,get MASTERY_CHANCE(){return MASTERY_CHANCE},TREE,OPTS,openPause,closePause,pauseOpen,get pauseView(){return pauseView},TITLE_M,PAUSE_M,OPT_M,CTRL_M,LOBBY_M,BROWSE_M,CONFIRM_M,menuOk,menuNav,menuLR,openOptions,stairsMissing,inStairsRoom,tryDescend,stairsWaiting,get stairsRoomR(){return stairsRoomR},get stairsPos(){return stairsPos},browseStart,lobbyStart,togglePub,hostToLobby,goTitle,lobbyRoster,dirInfo,addAffix,get puddles(){return puddles},NET,netHost,netJoin,isClient,isHost,openOnline,applyMastery,get storyCard(){return storyCard},closeStory,openStory,ENDING,get dialog(){return dialog},bossAlive,get botOn(){return botOn},toggleBot,get players(){return players},joinP2,pad2,setCoop:v=>coopJoined=v,NOTES_FOUND,openNote,openJournal,chargedAttack,LOOK,openCustom,ejectFromWall,get S(){return S},META,pad,openAltar,get padMode(){return padMode},hurt:(d,src)=>hurtPlayer(d,P.x+5,P.y,src),get state(){return state},get P(){return P},get enemies(){return enemies},get bombs(){return bombs},get floorN(){return floorN},set floorN(v){floorN=v},descend,startRun,learn,toggleTree,useXray,throwBomb,castSpell,fireGun,openChest,makeEnemy,buildFloor,setState:s=>state=s,get items(){return items},spawn(type,dx,dy){const e=makeEnemy(type,P.x+dx,P.y+dy);enemies.push(e);return e;}};
+window.__ed={OPT_M,openClearCache,ACCT,WARN,ACCT_M,TF,openAccount,openCoinShop,shopRefresh,buyCoinPack,buyMarketSkin,setSkinCoinPrice,get SHOP_BALANCE(){return SHOP_BALANCE},acctSet,badgeForNid,lobbyRoster,get NET(){return NET},textForm,netSendFloor,setFloor:v=>{floorN=v},get SHOPK(){return SHOPK},setShopLast:v=>{SHOP_LAST=v},setupShop,buyWare,priceOf,WARES,SHOP_POOL,shopPoolLoad,nearWare,get gold(){return gold},setGold:v=>{gold=v},buildFloor,get rooms(){return rooms},get items(){return items},get RS(){return RS},edResize,edZoom,edBrush,blankSkin,skHi,SK_BY_HASH,netLook,mkTab,sanitizeLook,heroSprites,ED,MK,WARD,MODAL,MODAL_M,SKS_M,DET_M,UIB,CROWS,openEditor,openMarket,openSkinStart,skinEncode,skinDecode,skinSprites,classicSkin,wearCode,LOOK1,uploadSkin,edCode,edSave,readSheet,sheetCanvas,mkLoad,CREDITS,CR,CR_M,openCredits,openPatreon,creditName,loadCredits,enemyBody,get g(){return g},get SC(){return SC},get tiles(){return tiles},get W(){return W},get H(){return H},get VW(){return VW},get VH(){return VH},revealMap,IOS,STANDALONE,safeInsets,resize,BOSS_SKINS,rollSkin,skinFor,bossSpr,bossName,touchTop,get CVL(){return CVL},get runTime(){return runTime},get bigMap(){return bigMap},hurtPlayer,TUT,ACC_M,applyAccess,tutStart,tutCur,get TXT_Q(){return TXT_Q},gameSpeed,VOICE,VOICE_M,PVOL_M,voiceToggle,openVoiceSettings,get subView(){return subView},maxMana,setP,get MASTERY_CHANCE(){return MASTERY_CHANCE},TREE,OPTS,openPause,closePause,pauseOpen,get pauseView(){return pauseView},TITLE_M,PAUSE_M,OPT_M,CTRL_M,LOBBY_M,BROWSE_M,CONFIRM_M,menuOk,menuNav,menuLR,openOptions,stairsMissing,inStairsRoom,tryDescend,stairsWaiting,get stairsRoomR(){return stairsRoomR},get stairsPos(){return stairsPos},browseStart,lobbyStart,togglePub,hostToLobby,goTitle,lobbyRoster,dirInfo,addAffix,get puddles(){return puddles},NET,netHost,netJoin,isClient,isHost,openOnline,applyMastery,get storyCard(){return storyCard},closeStory,openStory,ENDING,get dialog(){return dialog},bossAlive,get botOn(){return botOn},toggleBot,get players(){return players},joinP2,pad2,setCoop:v=>coopJoined=v,NOTES_FOUND,openNote,openJournal,chargedAttack,LOOK,openCustom,ejectFromWall,get S(){return S},META,pad,openAltar,get padMode(){return padMode},hurt:(d,src)=>hurtPlayer(d,P.x+5,P.y,src),get state(){return state},get P(){return P},get enemies(){return enemies},get bombs(){return bombs},get floorN(){return floorN},set floorN(v){floorN=v},descend,startRun,learn,toggleTree,useXray,throwBomb,castSpell,fireGun,openChest,makeEnemy,buildFloor,setState:s=>state=s,get items(){return items},spawn(type,dx,dy){const e=makeEnemy(type,P.x+dx,P.y+dy);enemies.push(e);return e;}};
 requestAnimationFrame(frame);
 }
 </script>
