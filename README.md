@@ -327,3 +327,8 @@ To edit the list by hand instead, change `credits.json` directly; the daily run 
 The game is made by **Holden Slaughter**.
 
 The title uses the **ChickenScratch** font (© FontPanda.com, 2014). The accessibility fonts are **Atkinson Hyperlegible** (© 2020 Braille Institute of America) and **OpenDyslexic** (© Abbie Gonzalez), both under the SIL Open Font License 1.1 (see `FONTS-LICENSE.txt`). All fonts are embedded in `index.html`. PeerJS is MIT licensed (see `PEERJS-LICENSE`).
+
+
+## Coin shop and Stripe (new)
+
+The `COIN SHOP` on the title screen uses persistent account coins. Players can buy coin packs through Stripe Checkout, and creators can set coin prices on their uploaded marketplace skins. Run `shop-setup.sql` in the existing Supabase project and follow **[SHOP-STRIPE-SETUP.md](SHOP-STRIPE-SETUP.md)** to configure Stripe and deploy the two Supabase Edge Functions. Stripe secrets and the Supabase service-role key must stay server-side.
