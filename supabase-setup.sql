@@ -9,9 +9,10 @@
 --   * passwords are stored only as bcrypt hashes; sign-in tokens only as SHA-256 hashes
 --
 -- Moderation, in short (details in README.md):
---   * the first report on a skin puts it under review and pauses its uploader's publishing
+--   * reporting needs a signed-in account, and each account can report a skin only once
 --   * a skin with any report never appears as a shopkeeper until it is approved (protected)
---   * 3 reports from different players also hide it from the marketplace until it is reviewed
+--   * 3 reports from 3 different accounts hide it from the marketplace and pause its uploader until it is reviewed
+--   * the first report only puts it under review, so one stranger cannot silence another player
 --   * review it with   select approve_skin('<skin id>');   or   select reject_skin('<skin id>');
 --     (or set the review column to approved / rejected in the Table Editor)
 --   * rejecting bans the uploader and every IP their account used from publishing skins, and warns
@@ -109,6 +110,12 @@ create table if not exists public.skin_wears (
   client  text not null,
   primary key (skin_id, client)
 );
+alter table public.skin_wears add column if not exists ip text;
+alter table public.skin_wears add column if not exists at timestamptz not null default now();
+create index if not exists skin_wears_at_idx on public.skin_wears (at);
+-- a report belongs to the signed-in account that made it, so one account counts once
+alter table public.skin_reports add column if not exists account_id uuid references public.accounts(id) on delete cascade;
+create index if not exists skin_reports_account_idx on public.skin_reports (account_id);
 -- who wore which marketplace skin in a public lobby, so they can be warned if it's banned
 create table if not exists public.skin_uses (
   skin_id    uuid not null references public.skins(id) on delete cascade,
@@ -127,7 +134,7 @@ insert into public.blocked_words(word) values ('FUCK'),('SHIT'),('CUNT'),('BITCH
 
 -- skins waiting for you to look at them (only you can see this, in the Table Editor or SQL Editor)
 create or replace view public.skins_to_review with (security_invoker = true) as
-  select s.id, s.name, s.author, s.reports, s.hidden, s.created_at,
+  select s.id, s.name, s.author, s.reports, s.hidden, s.created_at, s.data,
          (select string_agg(distinct r.reason, ', ') from public.skin_reports r where r.skin_id = s.id) as reasons
   from public.skins s where s.review = 'pending' order by s.created_at;
 
@@ -151,10 +158,17 @@ drop policy if exists "anyone can read visible skins" on public.skins;
 create policy "anyone can read visible skins" on public.skins for select to anon, authenticated using (not hidden);
 
 /* ---------- helpers (not callable from the game) ---------- */
--- the player's address as Supabase's gateway passes it on
+-- the player's address as the gateway sees it, not as the caller claims it.
+-- The first X-Forwarded-For value is written by the client, so it can be anything; the last one is the one
+-- the proxy in front of the database added. Cloudflare's own header wins when it is there.
 create or replace function public.skin_request_ip() returns text
 language sql stable set search_path = public as $$
-  select nullif(btrim(split_part(coalesce(nullif(current_setting('request.headers', true), '')::json->>'x-forwarded-for', ''), ',', 1)), '')
+  with h as (select coalesce(nullif(current_setting('request.headers', true), '')::json, '{}'::json) as j)
+  select coalesce(
+    nullif(btrim(h.j->>'cf-connecting-ip'), ''),
+    nullif(btrim(regexp_replace(coalesce(h.j->>'x-forwarded-for', ''), '^.*,', '')), ''),
+    nullif(btrim(h.j->>'x-real-ip'), '') )
+  from h
 $$;
 create or replace function public.sha256_hex(t text) returns text
 language sql immutable set search_path = public, extensions as $$ select encode(extensions.digest(t, 'sha256'), 'hex') $$;
@@ -178,7 +192,8 @@ begin
     returning account_id into v_id;
   if v_id is null then return null; end if;
   select * into v_acc from accounts where id = v_id;
-  perform acct_link_ip(v_acc.id, v_ip);
+  -- the address is recorded when an account signs in or registers (acct_session), not on every call:
+  -- a stolen token must not be able to add networks to the account, because a rejected skin bans them
   update accounts set last_seen = now() where id = v_acc.id;
   return v_acc;
 end $$;
@@ -209,7 +224,7 @@ begin
     raise exception 'RATE_LIMIT';
   end if;
   insert into accounts (name, pass_hash, skin_status)
-    values (v_name, extensions.crypt(p_pass, extensions.gen_salt('bf', 8)),
+    values (v_name, extensions.crypt(p_pass, extensions.gen_salt('bf', 10)),
             case when v_ip is not null and exists (select 1 from skin_ip_bans where ip = v_ip) then 'banned' else 'ok' end)
     returning * into v_acc;
   return acct_session(v_acc);
@@ -220,8 +235,9 @@ returns json language plpgsql security definer set search_path = public, extensi
 declare v_name text := upper(btrim(coalesce(p_name, ''))); v_ip text := skin_request_ip(); v_acc accounts;
 begin
   delete from login_fails where at < now() - interval '1 day';
-  if (v_ip is not null and (select count(*) from login_fails where ip = v_ip and at > now() - interval '15 minutes') >= 8)
-     or (select count(*) from login_fails where name = v_name and at > now() - interval '1 hour') >= 20 then
+  -- counted per address, never per name alone: otherwise a stranger could lock a name out for everybody
+  if (select count(*) from login_fails where name = v_name and ip is not distinct from v_ip and at > now() - interval '15 minutes') >= 8
+     or (select count(*) from login_fails where ip is not distinct from v_ip and at > now() - interval '15 minutes') >= 40 then
     raise exception 'TOO_MANY_TRIES';
   end if;
   select * into v_acc from accounts where name = v_name;
@@ -305,24 +321,33 @@ begin
   return json_build_object('id', v_id, 'token', v_token, 'author', v_acc.name);
 end $$;
 
-create or replace function public.report_skin(p_skin uuid, p_client text, p_reason text)
+drop function if exists public.report_skin(uuid, text, text);
+create or replace function public.report_skin(p_skin uuid, p_client text, p_reason text, p_token text)
 returns json language plpgsql security definer set search_path = public as $$
 declare
-  report_limit constant int := 3;   -- how many different players must report a skin before it also leaves the marketplace
+  report_limit constant int := 3;   -- how many different accounts must report a skin before it leaves the marketplace
+  v_acc   accounts := acct_from_token(p_token);
   v_ip    text := skin_request_ip();
   v_skin  skins;
   v_count int;
 begin
+  -- only a signed-in player can report, so a report is worth something and can be traced to an account
+  if v_acc.id is null then raise exception 'SIGN_IN'; end if;
   if p_client is null or p_client !~ '^[a-z0-9-]{8,64}$' then raise exception 'BAD_CLIENT'; end if;
   select * into v_skin from skins where id = p_skin;
   if v_skin.id is null then raise exception 'NOT_FOUND'; end if;
-  if (select count(*) from skin_reports where client = p_client and created_at > now() - interval '1 hour') >= 20
+  -- one report per account per skin, whatever device it comes from
+  if exists (select 1 from skin_reports where skin_id = p_skin and account_id = v_acc.id) then
+    return json_build_object('hidden', v_skin.hidden or v_skin.reports >= report_limit);
+  end if;
+  if (select count(*) from skin_reports where account_id = v_acc.id and created_at > now() - interval '1 hour') >= 20
      or (v_ip is not null and (select count(*) from skin_reports where ip = v_ip and created_at > now() - interval '1 hour') >= 30) then
     raise exception 'REPORT_LIMIT';
   end if;
-  insert into skin_reports (skin_id, client, ip, reason) values (p_skin, p_client, v_ip, left(coalesce(p_reason, ''), 40))
-    on conflict do nothing;
-  select count(*) into v_count from skin_reports where skin_id = p_skin;
+  insert into skin_reports (skin_id, client, ip, reason, account_id)
+    values (p_skin, p_client, v_ip, left(coalesce(p_reason, ''), 40), v_acc.id)
+    on conflict (skin_id, client) do nothing;
+  select count(distinct coalesce(account_id::text, 'device:' || client)) into v_count from skin_reports where skin_id = p_skin;
   if v_skin.protected then
     -- approved skins stay up; the report is only recorded
     update skins set reports = v_count where id = p_skin;
@@ -332,18 +357,25 @@ begin
                    review = case when review = 'none' then 'pending' else review end,
                    hidden = hidden or v_count >= report_limit
     where id = p_skin;
-  -- the uploader can't publish again until you've looked at it
-  update accounts set skin_status = 'paused' where id = v_skin.account_id and skin_status = 'ok' and role = 'player';
+  -- the uploader can't publish again until you've looked at it, but only once enough players agree
+  if v_count >= report_limit then
+    update accounts set skin_status = 'paused' where id = v_skin.account_id and skin_status = 'ok' and role = 'player';
+  end if;
   return json_build_object('hidden', v_count >= report_limit);
 end $$;
 
 create or replace function public.wear_skin(p_skin uuid, p_client text)
 returns void language plpgsql security definer set search_path = public as $$
-declare v_n int;
+declare v_n int; v_ip text := skin_request_ip();
 begin
   if p_client is null or p_client !~ '^[a-z0-9-]{8,64}$' then return; end if;
-  if not exists (select 1 from skins where id = p_skin and not hidden) then return; end if;
-  insert into skin_wears (skin_id, client) values (p_skin, p_client) on conflict do nothing;
+  if not exists (select 1 from skins where id = p_skin and not hidden and review <> 'rejected') then return; end if;
+  -- one wear per device, and a device or a network can only add so many an hour, so the POPULAR list and the
+  -- skins shopkeepers wear can't be pushed up by one person
+  if exists (select 1 from skin_wears where skin_id = p_skin and client = p_client) then return; end if;
+  if (select count(*) from skin_wears where client = p_client and at > now() - interval '1 hour') >= 60
+     or (v_ip is not null and (select count(*) from skin_wears where ip = v_ip and at > now() - interval '1 hour') >= 300) then return; end if;
+  insert into skin_wears (skin_id, client, ip) values (p_skin, p_client, v_ip) on conflict do nothing;
   get diagnostics v_n = row_count;
   if v_n > 0 then update skins set wears = wears + 1 where id = p_skin; end if;
 end $$;
@@ -375,8 +407,12 @@ create or replace function public.ack_skin_warning(p_skin uuid, p_client text, p
 returns void language plpgsql security definer set search_path = public as $$
 declare v_acc accounts := acct_from_token(p_token);
 begin
+  if p_client is not null and p_client !~ '^[a-z0-9-]{8,64}$' then return; end if;
   update skin_uses set warned = true
-    where skin_id = p_skin and (client = p_client or (v_acc.id is not null and account_id = v_acc.id));
+    where skin_id = p_skin
+      and ((p_client is not null and client = p_client) or (v_acc.id is not null and account_id = v_acc.id))
+      -- nobody can silence the warning of somebody else's account
+      and (account_id is null or v_acc.id is null or account_id = v_acc.id);
 end $$;
 
 -- only the device that uploaded a skin has its token, so only it can take the skin down
@@ -385,6 +421,8 @@ create or replace function public.delete_skin(p_skin uuid, p_token text)
 returns boolean language plpgsql security definer set search_path = public as $$
 declare v_n int;
 begin
+  -- check the token first, so the answer does not tell a stranger whether a skin is under review
+  if not exists (select 1 from skins where id = p_skin and token_hash = md5(coalesce(p_token, ''))) then return false; end if;
   if exists (select 1 from skins where id = p_skin and review in ('pending', 'rejected')) then raise exception 'UNDER_REVIEW'; end if;
   delete from skins where id = p_skin and token_hash = md5(coalesce(p_token, ''));
   get diagnostics v_n = row_count;
@@ -430,20 +468,24 @@ create or replace function public.approve_skin(p_skin uuid) returns text
 language sql security definer set search_path = public as $$
   update skins set review = 'approved' where id = p_skin returning 'approved ' || name;
 $$;
+revoke all on function public.approve_skin(uuid) from public, anon, authenticated;
 create or replace function public.reject_skin(p_skin uuid) returns text
 language sql security definer set search_path = public as $$
   update skins set review = 'rejected' where id = p_skin returning 'rejected ' || name;
 $$;
+revoke all on function public.reject_skin(uuid) from public, anon, authenticated;
 -- set or reset an account's password (this is how the HOLDEN account gets its password)
 create or replace function public.acct_set_password(p_name text, p_pass text) returns text
 language plpgsql security definer set search_path = public, extensions as $$
 begin
   if p_pass is null or char_length(p_pass) < 6 then raise exception 'password must be at least 6 characters'; end if;
-  update accounts set pass_hash = extensions.crypt(p_pass, extensions.gen_salt('bf', 8)) where name = upper(p_name);
+  update accounts set pass_hash = extensions.crypt(p_pass, extensions.gen_salt('bf', 10)) where name = upper(p_name);
   if not found then raise exception 'no account called %', upper(p_name); end if;
   delete from sessions where account_id = (select id from accounts where name = upper(p_name));
   return 'password set for ' || upper(p_name);
 end $$;
+-- closed to the game from the start, not only by the block at the end of this file
+revoke all on function public.acct_set_password(text, text) from public, anon, authenticated;
 -- lift a ban by hand: select unban_account('NAME');
 create or replace function public.unban_account(p_name text) returns text
 language plpgsql security definer set search_path = public as $$
@@ -454,6 +496,7 @@ begin
   delete from skin_ip_bans where ip in (select ip from account_ips where account_id = v_id);
   return 'unbanned ' || upper(p_name);
 end $$;
+revoke all on function public.unban_account(text) from public, anon, authenticated;
 
 /* ---------- who may call what ---------- */
 do $$
@@ -467,7 +510,7 @@ begin
   end loop;
   -- what the game uses
   foreach f in array array['acct_register(text, text, text)', 'acct_login(text, text)', 'acct_me(text)', 'acct_logout(text)',
-    'badge_ticket(text)', 'badge_check(text, text)', 'upload_skin(text, text, text, text)', 'report_skin(uuid, text, text)',
+    'badge_ticket(text)', 'badge_check(text, text)', 'upload_skin(text, text, text, text)', 'report_skin(uuid, text, text, text)',
     'wear_skin(uuid, text)', 'log_skin_use(uuid, text, text)', 'skin_warnings(text, text)', 'ack_skin_warning(uuid, text, text)',
     'delete_skin(uuid, text)'] loop
     execute format('revoke all on function public.%s from public', f);

@@ -3,6 +3,11 @@ name: Build the Windows app
 # Builds Crawlmates.exe (portable) and an installer from the current game files, including config.js,
 # so the desktop app talks to the same marketplace as the website.
 # Run it from the Actions tab ("Run workflow"), or push a tag like v1.0.1 to also publish a GitHub Release.
+#
+# The build job only reads the repository: it runs "npm ci" and electron-builder, and a compromised
+# dependency must not be able to push. Publishing a release is a separate job with the write token.
+# Actions are pinned to commit SHAs (the tag is in the comment) so a moved tag cannot change the code
+# that runs with this workflow's token.
 
 on:
   workflow_dispatch: {}
@@ -10,15 +15,16 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4
         with:
           node-version: 20
 
@@ -37,13 +43,25 @@ jobs:
         run: npm run build:win
 
       - name: Keep the files on this run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with:
           name: Crawlmates-Windows
           path: desktop/dist/*.exe
 
-      - name: Publish a release for version tags
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release:
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the built files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4
         with:
-          files: desktop/dist/*.exe
+          name: Crawlmates-Windows
+          path: dist
+
+      - name: Publish a release for version tags
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65   # v2
+        with:
+          files: dist/*.exe

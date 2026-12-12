@@ -38,6 +38,14 @@ def refresh():
     except urllib.error.HTTPError as e:
         print(f"Token refresh failed: HTTP {e.code}", file=sys.stderr)
         return False
+    except (urllib.error.URLError, ValueError) as e:
+        print(f"Token refresh failed: {e}", file=sys.stderr)
+        return False
+    # Patreon answers an error body (not a token) when the refresh token is old or wrong
+    if not isinstance(j, dict) or not j.get("access_token"):
+        reason = j.get("error_description") or j.get("error") if isinstance(j, dict) else "unexpected answer"
+        print(f"Token refresh failed: {reason or 'no access_token in the answer'}", file=sys.stderr)
+        return False
     token = j["access_token"]
     with open(NEW_TOKENS, "w") as f:  # Patreon may rotate the refresh token too, so keep both
         json.dump({"access_token": j["access_token"], "refresh_token": j.get("refresh_token", rt)}, f)

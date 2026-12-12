@@ -3,6 +3,11 @@ name: Keep the skin marketplace awake
 # Supabase pauses free projects that see too little database activity in a week.
 # This reads one row every two days so the marketplace never goes to sleep.
 # It uses the same public URL and key as the game (from config.js), so there is nothing to set up.
+#
+# Note: GitHub turns a scheduled workflow off after 60 days without repository activity, so a
+# repository that is left alone long enough will stop pinging and the marketplace will pause.
+# Push anything (or press "Run workflow") before that happens, or resume the project in the
+# Supabase dashboard.
 
 on:
   schedule:
@@ -16,18 +21,18 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - name: Read one skin
         run: |
           python3 - <<'PY'
           import re, sys, urllib.request
           src = open("config.js", encoding="utf-8").read()
-          url = re.search(r"supabaseUrl\s*:\s*'([^']*)'", src)
-          key = re.search(r"supabaseKey\s*:\s*'([^']*)'", src)
+          url = re.search(r"supabaseUrl\s*:\s*['\"]([^'\"]*)['\"]", src)
+          key = re.search(r"supabaseKey\s*:\s*['\"]([^'\"]*)['\"]", src)
           url, key = (url.group(1).strip().rstrip("/") if url else ""), (key.group(1).strip() if key else "")
           if not url or not key:
-              print("The marketplace isn't set up in config.js yet, nothing to do.")
-              sys.exit(0)
+              print("::error::Could not find supabaseUrl and supabaseKey in config.js, so the marketplace was not pinged. Fill in config.js, or fix the pattern in this workflow if the file was reformatted.")
+              sys.exit(1)
           headers = {"apikey": key}
           if key.startswith("eyJ"):
               headers["Authorization"] = "Bearer " + key
