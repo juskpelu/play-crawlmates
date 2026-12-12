@@ -12,9 +12,19 @@ The whole game is `index.html`. `peerjs.min.js` is only used for online co-op.
 |---|---|
 | Solo | Pick **Play**. A companion bot fights beside you (switch it off under **Companion bot** on the title screen or in **Options**). |
 | Couch co-op | Connect two controllers. Player 2 presses **Start**. The screen splits. |
-| Online co-op (2–4 players) | Everyone opens the GitHub page and picks **Online co-op**. One player picks **Host a lobby**. Friends either pick that lobby from the **Public lobbies** list or choose **Join with code** and type the 5-letter room code. When everyone is in, the host picks **Start run**. |
+| Online co-op (2–4 players) | Everyone opens the game's web page and picks **Online co-op**. One player picks **Host a lobby**. Friends either pick that lobby from the **Public lobbies** list or choose **Join with code** and type the 5-letter room code. When everyone is in, the host picks **Start run**. |
 
 Every menu works with the mouse, touch, the keyboard (arrows + Enter, Esc to go back) and a controller (D-pad/stick + A, B to go back).
+
+### Running it on your own computer
+
+The game is a set of plain files, so any web server in this folder will do:
+
+```sh
+python3 -m http.server 8000
+```
+
+Then open `http://localhost:8000`. Opening `index.html` straight from the file system mostly works, but the microphone, the offline copy and online co-op need `http://localhost` or a secure (HTTPS) address. Run `node scripts/check.js` to check that the game's script still parses, that the files it needs are here and that `config.js` has the marketplace values; the **Check the game** workflow runs the same script on every push.
 
 ### Pause menu
 
@@ -41,7 +51,7 @@ Progress (Knowledge, upgrades, journal, hero look, saved skins, best floor) is s
 
 The game works in any phone browser, but it's best installed to your home screen:
 
-- **iPhone / iPad:** open the GitHub page in **Safari**, tap **Share**, then **Add to Home Screen**. Opening Crawlmates from the home-screen icon runs it fullscreen with no search bar. The game keeps clear of the notch and the home bar. (In portrait, iOS still shows the clock and battery at the top.)
+- **iPhone / iPad:** open the game's web page in **Safari**, tap **Share**, then **Add to Home Screen**. Opening Crawlmates from the home-screen icon runs it fullscreen with no search bar. The game keeps clear of the notch and the home bar. (In portrait, iOS still shows the clock and battery at the top.)
 - **Android:** in Chrome, open the menu and pick **Add to Home screen** or **Install app**. It opens fullscreen.
 
 Touch controls: drag anywhere on the left to move. The buttons on the right are attack (hold to charge), dash, parry, bomb and spell. Tap **E** at stairs and weapons, **Skills** under the HUD, the **minimap** for the big map, and the **pause button** next to the minimap for the menu. With voice chat on, a **mic button** appears under pause: hold it to talk in push-to-talk mode, or tap it to mute and unmute. Phones play best sideways.
@@ -97,7 +107,7 @@ Online games have built-in voice chat. It's **off until you turn it on**, and yo
 - **H** mutes or unmutes your mic at any time.
 - Settings: microphone choice, mic volume, voice volume, noise suppression, and **Player volumes**, which sets each player from muted up to 200%.
 - A speaker icon shows who is talking, next to names above heroes, in the party list and on the lobby cards. Your own mic status is shown under the HUD on the left.
-- Audio goes straight between players' browsers (peer to peer), like the game itself. Like online play, it needs the GitHub (HTTPS) page; strict networks may need the TURN server described above.
+- Audio goes straight between players' browsers (peer to peer), like the game itself. Like online play, it needs a secure (HTTPS) web page or the desktop app. Very strict networks, such as some schools and offices, can block the direct connection between two players; a relay server (TURN) would be needed for those, and Crawlmates does not use one.
 - Controllers have no spare button for push to talk, so controller players should use *Open mic* or *Voice activated*.
 
 ## Spirit skills
@@ -131,6 +141,8 @@ Regular enemies can roll modifiers, more often on deeper floors. From floor 4 an
 | Leader | Has +80% health. Summons two weaker copies (35% health, smaller) after a purple warning circle, with up to 3 copies alive at once. |
 | Wise | Has a yellow outline and gives triple XP. |
 | Lucky | Drops a small chest with random chest loot. |
+| Armoured | Takes 30% less damage from swords, spells and guns, but a bomb or a toxic puddle still hurts it in full. |
+| Bounty | Drops a pile of extra gold coins when it dies. |
 
 Bosses and summoned minions never get modifiers.
 
@@ -146,13 +158,14 @@ Every enemy drops **gold coins** (tougher monsters drop more), chests hold 5 to 
 | Mana elixir | refills mana | 8 |
 | Floor map | charts the whole floor | 9 |
 | Bomb satchel | +3 bombs | 14 |
+| Weapon oil | +3 sword damage for the rest of the run (stacks) | 20 |
 | Mystery blade | a random new sword (your old one drops) | 28 |
 | Spell tome | a spell you don't know yet | 36 |
 | Heart container | +1 max heart | 42 |
 | Ancient teachings | +1 skill point | 48 |
 | Phoenix feather | rise again once when you fall | 55 |
 
-Prices go up 12% per floor after the second. Every shop sells a health potion. The shopkeeper won't take your coin for something you can't use right now, like a potion at full health or a tome when you know every spell. In online co-op anyone can buy from the shared purse, and whoever buys gets the item.
+Prices go up 12% per floor after the second. The spell tome teaches **Mend**, **Meteor**, **Phase Walk** or **Blink**, whichever you don't know yet: **Blink** (25 mana) jumps you up to four tiles toward where you are aiming, through the space between enemies, and leaves you briefly untouchable. Every shop sells a health potion. The shopkeeper won't take your coin for something you can't use right now, like a potion at full health or a tome when you know every spell. In online co-op anyone can buy from the shared purse, and whoever buys gets the item.
 
 **Shopkeepers wear skins from the marketplace.** When a run starts, the game fetches up to 80 of the most worn and newest skins, and each shopkeeper picks one at random. The name of the skin and its creator show under the shopkeeper's name. Skins you've reported are never used. If the marketplace isn't connected, shopkeepers wear marketplace skins you've saved, or a classic trader outfit. In online co-op the host picks the outfit, and every player sees the same one.
 
@@ -196,7 +209,7 @@ The editor and My Skins work straight away. Sharing skins between players needs 
 1. Make a free account at https://supabase.com and create a **new project** (any name, the region nearest your players, any database password).
 2. In the project, open **SQL Editor**, choose **New query**, paste in all of `supabase-setup.sql` and press **Run**. It should finish with "Success. No rows returned". If you set the marketplace up with an older version of this file, run the new one once more. It adds accounts and reviews and keeps your existing skins; any skins reported before go on the review list.
 3. Find the project's **URL** (it looks like `https://abcdefghijkl.supabase.co`) and its **publishable key** (starts with `sb_publishable_`). Both are under the project's **API Keys** settings or the **Connect** button. An older `anon` key also works. Never use the `secret` or `service_role` key, because that one bypasses every rule.
-4. In the GitHub repo, edit `config.js` and paste both values between the quotes. Also fill in `siteUrl` with your GitHub Pages address; the desktop app reads the patron list from it. Commit, and a minute later the marketplace is live.
+4. In the GitHub repo, edit `config.js` and paste both values between the quotes. Also fill in `siteUrl` with the game's web address (for example `https://crawlmates.net`); the desktop app reads the patron list from it. Commit, and a minute later the marketplace is live.
 5. Set the password for your HOLDEN account (see **Accounts** below).
 
 The publishable key is meant to be public. The database rules in `supabase-setup.sql` only let players read visible skins, and every upload, report, wear count or removal goes through checks:
@@ -206,7 +219,7 @@ The publishable key is meant to be public. The database rules in `supabase-setup
 - exact copies of an existing skin are refused;
 - only the device that uploaded a skin can take it down.
 
-**Free projects go to sleep** after a week with too little activity. `.github/workflows/marketplace-keepalive.yml` reads one skin every two days to prevent that. It uses the values in `config.js`, so it needs no setup. If the project ever does pause, open it in the Supabase dashboard and press **Resume project**.
+**Free projects go to sleep** after a week with too little activity. `.github/workflows/marketplace-keepalive.yml` reads one skin every two days to prevent that. It uses the values in `config.js`, so it needs no setup. GitHub turns off scheduled workflows after 60 days without activity in the repository, so the job needs a commit or a tag now and then; the Actions tab warns you before that happens, and you can turn the workflow back on with one click. If the project ever does pause, open it in the Supabase dashboard and press **Resume project**.
 
 ### Accounts
 
@@ -215,7 +228,7 @@ Uploading a skin needs an account. Open **ACCOUNT** on the title screen to sign 
 - **Name tags:** players with an account show their name (`@ALICE`) in the lobby. The creator account shows a gold **★ CREATOR** tag, and a gold star over its hero during runs.
 - **Faking it is blocked:** tags are checked against the server with a short-lived ticket, so nobody can claim to be you.
 - **Security:** passwords are stored only as bcrypt hashes. After 8 wrong passwords from one connection, sign-in from it is locked for 15 minutes.
-- **IP addresses:** each account is linked to every internet address it's used from, and each address can create at most 3 accounts a day.
+- **IP addresses:** each account is linked to the internet addresses it registers, signs in and uploads from, and each address can create at most 3 accounts a day. The address is read from the proxy in front of the database (Cloudflare's own header first), never from anything the browser writes.
 
 **Your account, HOLDEN.** `supabase-setup.sql` creates the account **HOLDEN** with the creator role, so nobody else can take the name. It has no password yet: you set it privately, so it never sits in your public repository.
 1. In Supabase's **SQL Editor**, choose **New query** and run this, with your own password:
@@ -231,14 +244,14 @@ Running the same line again changes the password and signs you out everywhere. I
 
 ### Moderation
 
-Skins appear in the marketplace as soon as they're uploaded. Any player can report one, and the reporter stops seeing it immediately.
+Skins appear in the marketplace as soon as they're uploaded. Any player who is signed in can report one, and the reporter stops seeing it immediately. Each account can report a skin once, and a report is tied to that account.
 
-- **The first report** puts the skin **under review**, and **pauses its uploader**: they can't publish new skins until you've looked at it. Their account screen tells them why.
+- **The first report** puts the skin **under review**. It stays in the marketplace, so one player cannot hide another player's work.
 - **Shopkeepers** never wear a skin that has been reported, even once, until you approve it. A skin with no reports can be picked straight away.
-- **Three reports** from different players also take it out of the marketplace until you review it.
+- **Three reports** from three different accounts take it out of the marketplace and **pause its uploader**, so they can't publish new skins until you've looked at it. Their account screen tells them why.
 - **While a skin is under review**, its uploader can't delete it to dodge the review.
 
-**Reviewing.** The `skins_to_review` view in the Table Editor lists everything waiting, with the reasons given (offensive, stolen art or spam). Look at a skin in the game's marketplace, or paste its `data` into the editor via a saved skin. Then in the **SQL Editor** run one of:
+**Reviewing.** The `skins_to_review` view in the Table Editor lists everything waiting, with the reasons given (offensive, stolen art or spam) and the skin's own `data`, so you can look at it even after reports hide it from the marketplace. You can also look at a skin in the game's marketplace, or paste its `data` into the editor via a saved skin. Then in the **SQL Editor** run one of:
 
 ```sql
 select approve_skin('the skin id');
@@ -275,8 +288,6 @@ Online co-op works between the app, the website and phones, since they all use t
 That build uses your repo's `config.js`, so it connects to your marketplace. To publish a download page, push a tag like `v1.0.1`, and the same workflow creates a GitHub Release with both files.
 
 To build on your own computer, install Node.js 20, then in the `desktop` folder run `npm ci` and `npm run build:win`. The files land in `desktop/dist`. `npm start` runs the app without building.
-
-The exe in this download was built before your `config.js` had values, so its marketplace and accounts aren't connected. Rebuild it with the workflow after filling in `config.js`.
 
 Windows may show "Windows protected your PC" the first time, because the exe isn't code-signed: choose **More info → Run anyway**. Signing needs a paid certificate. If you get one, see electron-builder's docs on `win.certificateFile`.
 

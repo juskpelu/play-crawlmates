@@ -1,0 +1,23 @@
+name: Check the game
+
+# Runs on every push and pull request: the game script must parse, the files it needs must be here,
+# and config.js must have the marketplace values. Fast, and needs nothing installed.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4
+        with:
+          node-version: 20
+      - name: Check the game
+        run: node scripts/check.js
